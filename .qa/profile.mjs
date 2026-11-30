@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { api, BASE, check, login, PASSWORD, register, section, summary } from './lib.mjs'
 
 const qaDir = path.dirname(fileURLToPath(import.meta.url))
-const require = createRequire(path.join(qaDir, '..', 'server', 'package.json'))
+const require = createRequire(path.join(qaDir, '..', 'apps', 'server', 'package.json'))
 const sharp = require('sharp')
 
 const aliceLogin = await login('qa_alice')

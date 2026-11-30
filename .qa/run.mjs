@@ -7,6 +7,7 @@
  * - 只停止本进程启动的服务端子进程，不碰其他进程
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import net from 'node:net'
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 
 const qaDir = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(qaDir, '..')
-const serverDir = path.join(root, 'server')
+const serverDir = path.join(root, 'apps', 'server')
 const require = createRequire(path.join(serverDir, 'package.json'))
 const { Client } = require('pg')
 
@@ -46,7 +47,8 @@ const SCRIPTS = [
   'profile.mjs',
   'persist-1.mjs',
   'persist-2.mjs',
-  'proxy-ip.mjs'
+  'proxy-ip.mjs',
+  'sessions.mjs'
 ]
 
 function maskUrl(value) {
@@ -66,13 +68,13 @@ function readJwtSecret() {
   const envFile = path.join(serverDir, '.env')
 
   if (!existsSync(envFile)) {
-    fail('缺少 QA_JWT_SECRET，且未找到 server/.env')
+    fail('缺少 QA_JWT_SECRET，且未找到 apps/server/.env')
   }
 
   const matched = readFileSync(envFile, 'utf8').match(/^JWT_SECRET=(.*)$/m)
 
   if (!matched || !matched[1].trim()) {
-    fail('server/.env 中缺少 JWT_SECRET')
+    fail('apps/server/.env 中缺少 JWT_SECRET')
   }
 
   return matched[1].trim()
@@ -173,7 +175,7 @@ function run(command, args, options = {}) {
 }
 
 async function migrate(qaUrl) {
-  const result = await run('npx', ['tsx', 'database/scripts/migrate.ts', 'migrate'], {
+  const result = await run('npx', ['tsx', 'apps/server/database/scripts/migrate.ts', 'migrate'], {
     cwd: root,
     env: { ...process.env, DATABASE_URL: qaUrl },
     shell: process.platform === 'win32'
@@ -241,6 +243,14 @@ async function waitForHealth(timeoutMs = 30000) {
   throw new Error(`等待服务端健康检查超时：\n${serverLogs.slice(-2000)}`)
 }
 
+/**
+ * Refresh 幂等缓存密钥：必须独立于 JWT_SECRET。
+ * 测试环境用 JWT_SECRET 派生出确定的 64 位 hex，保证每次运行一致且不等同于 JWT_SECRET。
+ */
+function refreshIdempotencyKey(jwtSecret) {
+  return createHash('sha256').update(`${jwtSecret}:refresh-idempotency`).digest('hex')
+}
+
 async function startServer(qaUrl, jwtSecret) {
   serverLogs = ''
   serverProcess = spawn('npx', ['tsx', 'src/index.ts'], {
@@ -251,6 +261,7 @@ async function startServer(qaUrl, jwtSecret) {
       DATABASE_URL: qaUrl,
       PORT: String(PORT),
       JWT_SECRET: jwtSecret,
+      REFRESH_IDEMPOTENCY_KEY: refreshIdempotencyKey(jwtSecret),
       AVATAR_DIR
     },
     stdio: ['ignore', 'pipe', 'pipe']

@@ -1,4 +1,4 @@
-import { api, check, login, register, section, summary } from './lib.mjs'
+import { api, check, login, register, section, summary, refreshTokenBody } from './lib.mjs'
 
 section('注册与登录参数校验')
 
@@ -24,7 +24,7 @@ check('空登录参数返回 400', emptyLogin.status === 400, emptyLogin.status)
 const refreshNoBody = await api('POST', '/api/auth/refresh', { body: {} })
 check('缺少 refreshToken 返回 400', refreshNoBody.status === 400, refreshNoBody.status)
 
-const refreshBad = await api('POST', '/api/auth/refresh', { body: { refreshToken: 'nope' } })
+const refreshBad = await api('POST', '/api/auth/refresh', { body: refreshTokenBody('nope') })
 check('非法 refreshToken 返回 401', refreshBad.status === 401, refreshBad.status)
 
 summary('认证-参数校验')

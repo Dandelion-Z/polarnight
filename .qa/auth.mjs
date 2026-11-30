@@ -8,8 +8,7 @@ import {
   PASSWORD,
   register,
   section,
-  summary
-} from './lib.mjs'
+  summary, refreshTokenBody } from './lib.mjs'
 
 section('注册与参数校验')
 
@@ -104,14 +103,14 @@ check('错误签名 Token 返回 401', wrongSigRes.status === 401, wrongSigRes.s
 section('Refresh Token 轮换与重放')
 
 const refresh1 = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: aliceTokens.refreshToken }
+  body: refreshTokenBody(aliceTokens.refreshToken)
 })
 check('刷新成功返回 200', refresh1.status === 200, refresh1.status)
 const rotated = refresh1.json?.data
 check('刷新返回新的 refreshToken', rotated?.refreshToken && rotated.refreshToken !== aliceTokens.refreshToken)
 
 const replay = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: aliceTokens.refreshToken }
+  body: refreshTokenBody(aliceTokens.refreshToken)
 })
 check('旧 Refresh Token 重放返回 401', replay.status === 401, replay.status)
 
@@ -165,12 +164,12 @@ const newLogin = await login('qa_alice', 'NewQaPass123!')
 check('新密码登录成功', newLogin.status === 200, newLogin.status)
 
 const currentDeviceRefresh = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: deviceA.json.data.refreshToken }
+  body: refreshTokenBody(deviceA.json.data.refreshToken)
 })
 check('当前设备 Refresh Token 仍有效', currentDeviceRefresh.status === 200, currentDeviceRefresh.status)
 
 const otherDeviceRefresh = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: deviceB.json.data.refreshToken }
+  body: refreshTokenBody(deviceB.json.data.refreshToken)
 })
 check('其他设备 Refresh Token 被撤销', otherDeviceRefresh.status === 401, otherDeviceRefresh.status)
 
@@ -189,11 +188,11 @@ section('退出登录')
 const logoutLogin = await login('qa_carol')
 const logoutTokens = logoutLogin.json.data
 const logoutRes = await api('POST', '/api/auth/logout', {
-  body: { refreshToken: logoutTokens.refreshToken }
+  body: refreshTokenBody(logoutTokens.refreshToken)
 })
 check('退出登录返回 200', logoutRes.status === 200, logoutRes.status)
 const afterLogout = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: logoutTokens.refreshToken }
+  body: refreshTokenBody(logoutTokens.refreshToken)
 })
 check('退出后 Refresh Token 失效', afterLogout.status === 401, afterLogout.status)
 

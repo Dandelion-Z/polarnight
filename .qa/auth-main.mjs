@@ -8,8 +8,7 @@ import {
   PASSWORD,
   register,
   section,
-  summary
-} from './lib.mjs'
+  summary, refreshTokenBody } from './lib.mjs'
 
 section('注册')
 
@@ -91,19 +90,22 @@ check('错误签名 Token 返回 401', wrongSigRes.status === 401, wrongSigRes.s
 section('Refresh Token 轮换与重放')
 
 const refresh1 = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: aliceTokens.refreshToken }
+  body: refreshTokenBody(aliceTokens.refreshToken)
 })
 check('刷新成功返回 200', refresh1.status === 200, refresh1.status)
 const rotated = refresh1.json?.data
 check('刷新返回新的 refreshToken', Boolean(rotated?.refreshToken) && rotated.refreshToken !== aliceTokens.refreshToken)
 
+const rotatedAccess = await api('GET', '/api/profile/me', { token: rotated.accessToken })
+check('轮换后的 Access Token 可用', rotatedAccess.status === 200, rotatedAccess.status)
+
 const replay = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: aliceTokens.refreshToken }
+  body: refreshTokenBody(aliceTokens.refreshToken)
 })
 check('旧 Refresh Token 重放返回 401', replay.status === 401, replay.status)
 
-const rotatedAccess = await api('GET', '/api/profile/me', { token: rotated.accessToken })
-check('轮换后的 Access Token 可用', rotatedAccess.status === 200, rotatedAccess.status)
+const replayAccess = await api('GET', '/api/profile/me', { token: rotated.accessToken })
+check('重放撤销当前 Session 后 Access Token 失效', replayAccess.status === 401, replayAccess.status)
 
 section('修改密码与多设备凭证')
 
@@ -146,12 +148,12 @@ const newLogin = await login('qa_alice', 'NewQaPass123!')
 check('新密码登录成功', newLogin.status === 200, newLogin.status)
 
 const currentDeviceRefresh = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: deviceA.json.data.refreshToken }
+  body: refreshTokenBody(deviceA.json.data.refreshToken)
 })
 check('当前设备 Refresh Token 仍有效', currentDeviceRefresh.status === 200, currentDeviceRefresh.status)
 
 const otherDeviceRefresh = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: deviceB.json.data.refreshToken }
+  body: refreshTokenBody(deviceB.json.data.refreshToken)
 })
 check('其他设备 Refresh Token 被撤销', otherDeviceRefresh.status === 401, otherDeviceRefresh.status)
 
@@ -168,11 +170,11 @@ check('恢复原密码成功', restore.status === 200, restore.status)
 section('退出登录')
 
 const logoutRes = await api('POST', '/api/auth/logout', {
-  body: { refreshToken: carolTokens.refreshToken }
+  body: refreshTokenBody(carolTokens.refreshToken)
 })
 check('退出登录返回 200', logoutRes.status === 200, logoutRes.status)
 const afterLogout = await api('POST', '/api/auth/refresh', {
-  body: { refreshToken: carolTokens.refreshToken }
+  body: refreshTokenBody(carolTokens.refreshToken)
 })
 check('退出后 Refresh Token 失效', afterLogout.status === 401, afterLogout.status)
 

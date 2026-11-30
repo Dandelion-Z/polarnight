@@ -6,7 +6,7 @@ import eslintPluginReactHooks from 'eslint-plugin-react-hooks'
 import eslintPluginReactRefresh from 'eslint-plugin-react-refresh'
 
 export default defineConfig(
-  { ignores: ['**/node_modules', '**/dist', '**/out', '.qa/**'] },
+  { ignores: ['**/node_modules', '**/dist', '**/out', '.qa/**', 'apps/mobile/**'] },
   tseslint.configs.recommended,
   eslintPluginReact.configs.flat.recommended,
   eslintPluginReact.configs.flat['jsx-runtime'],
@@ -29,8 +29,8 @@ export default defineConfig(
     }
   },
   {
-    // scripts/ 下是纯 Node ESM 辅助脚本（测试/工具），不参与 TypeScript 类型检查
-    files: ['scripts/**/*.mjs'],
+    // 纯 Node ESM 辅助脚本（打包/更新测试、node:test 用例），不参与 TypeScript 类型检查
+    files: ['**/scripts/**/*.mjs', '**/test/**/*.mjs'],
     rules: {
       '@typescript-eslint/explicit-function-return-type': 'off'
     }

@@ -1,0 +1,31 @@
+{
+  "name": "@polarnight/shared-utils",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Polar Night 桌面端 / 服务端 / 移动端共用的纯函数工具集（无平台依赖）",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/esm/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "npm run build:esm && npm run build:cjs",
+    "build:esm": "tsc -p tsconfig.json",
+    "build:cjs": "tsc -p tsconfig.json --module CommonJS --moduleResolution Node --outDir dist/cjs --declaration false && node ../../scripts/write-cjs-marker.mjs dist/cjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --test test/"
+  },
+  "dependencies": {
+    "unicode-segmenter": "^0.17.3"
+  }
+}

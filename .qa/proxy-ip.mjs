@@ -11,14 +11,16 @@
  * - 注册/登录/刷新限流阈值保持 5/10/30
  */
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { refreshTokenBody } from './lib.mjs'
 
 const qaDir = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(qaDir, '..')
-const serverDir = path.join(root, 'server')
+const serverDir = path.join(root, 'apps', 'server')
 const require = createRequire(path.join(serverDir, 'package.json'))
 const { Client } = require('pg')
 
@@ -59,8 +61,13 @@ function readJwtSecret() {
   const { readFileSync } = require('node:fs')
   const text = readFileSync(path.join(serverDir, '.env'), 'utf8')
   const matched = text.match(/^JWT_SECRET=(.*)$/m)
-  if (!matched) throw new Error('server/.env 中缺少 JWT_SECRET')
+  if (!matched) throw new Error('apps/server/.env 中缺少 JWT_SECRET')
   return matched[1].trim()
+}
+
+/** 与 run.mjs 相同的派生方式：测试环境的 Refresh 幂等密钥独立于 JWT_SECRET。 */
+function refreshIdempotencyKey(jwtSecret) {
+  return createHash('sha256').update(`${jwtSecret}:refresh-idempotency`).digest('hex')
 }
 
 function portFree(port) {
@@ -104,6 +111,7 @@ async function startServer({ port, trustProxy, qaUrl, jwtSecret, expectFailure }
       DATABASE_URL: qaUrl,
       PORT: String(port),
       JWT_SECRET: jwtSecret,
+      REFRESH_IDEMPOTENCY_KEY: refreshIdempotencyKey(jwtSecret),
       ...(trustProxy ? { TRUST_PROXY: trustProxy } : {})
     },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -236,7 +244,7 @@ async function main() {
     const refresh = await probe(trusted.base, {
       path: '/api/auth/refresh',
       forwardedFor: '203.0.113.20',
-      body: { refreshToken: 'invalid-token' }
+      body: refreshTokenBody('invalid-token')
     })
     check('刷新限流阈值仍为 30', refresh.headers.get('ratelimit-limit') === '30', {
       limit: refresh.headers.get('ratelimit-limit')

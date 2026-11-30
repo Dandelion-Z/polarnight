@@ -1,6 +1,7 @@
 # 永夜（Polar Night）项目交接说明
 
-> 更新时间：2026-11-27
+> 更新时间：2026-11-29
+> 仓库结构：npm Workspaces Monorepo —— `apps/desktop`（Electron 桌面端）、`apps/server`（后端 + 数据库）、`packages/*`（跨端共享包脚手架）；所有命令在仓库根目录执行。
 > 适用版本：v1.0.1 源码（更新源已迁移为 GitHub Releases；v1.0.1 待构建发布）
 > 品牌：界面与窗口可见名称统一为「永夜」；项目名 / 包名 / 可执行文件 / 安装包统一为 `polarnight`，Windows 应用身份 `appId = com.polarnight.app`。
 > 仍保留的历史标识（功能相关，未改）：自定义协议 `app://mychatapp`、数据库名 `mychatapp` / `mychatapp_test` / `mychatapp_qa`、v1.0.0 已发布产物名 `mychatapp-1.0.0-setup.exe`。
@@ -44,52 +45,38 @@
 ### 1.3 目录结构
 
 ```
-polarnight/
-├─ src/
-│  ├─ main/                     Electron 主进程
-│  │  ├─ index.ts               窗口（无边框+托盘+图标路径解析）、协议注册、生命周期
-│  │  ├─ authStorage.ts         自动登录凭证的安全存储 + 墓碑文件
-│  │  ├─ localMessageStore.ts   本地 SQLite（messages / sync_cursors / chat_entries）+ IPC
-│  │  └─ updater.ts             自动更新状态机与启动门禁
-│  ├─ preload/                  contextBridge 暴露 window.api（仅 invoke）
-│  ├─ shared/                   共享类型（authStorage、localMessages、windowLayout、windowFlash）
-│  └─ renderer/src/
-│     ├─ App.tsx                更新门禁 → 认证状态 → 登录页/主界面
-│     ├─ components/            AuthScreen、ChatScreen、Avatar、Badge、UpdateGate
-│     ├─ profile/               ProfilePage、ProfileEditForm、FriendRemark、CountryPicker、DatePicker、ChangePasswordDialog
-│     ├─ auth/                  AuthContext、sessionStorage、secureStore、本地凭证
-│     ├─ api/                   REST 封装（auth/friends/messages/conversations/profile/client）
-│     ├─ socket/                Socket.IO 客户端状态机
-│     ├─ localMessages/         本地读取封装、增量同步、会话条目、同步事件
-│     ├─ friends/               统一显示名（备注优先）
-│     ├─ contacts/              通讯录拼音分组
-│     ├─ updater/               渲染端更新状态轮询
-│     └─ assets/                全局样式、默认头像
-├─ server/
-│  ├─ src/index.ts              Express + Socket.IO、CORS、静态头像、清理定时器
-│  ├─ src/routes|controllers    auth / friends / messages / conversations / profile
-│  ├─ src/services/             auth、token、friend、friendRequest、message、conversation、profile、avatar、activityService、userPairLock、passwordPolicy
-│  ├─ src/data/                 countries.ts、regions.ts（ISO 3166 与 GB/T 2260 静态数据）
-│  ├─ src/middleware/           authMiddleware、rateLimit
-│  ├─ src/utils/                text.ts（昵称/字素长度）
-│  └─ src/socket/               Socket 认证、在线映射、message:send
-├─ database/
-│  ├─ migrations/               仅 0001_v1_baseline.sql（完整 V1）
-│  ├─ scripts/                  migrate.ts、seed-test-users.ts
-│  └─ TEST_ACCOUNTS.md          固定测试账号说明（本地使用）
-├─ scripts/                     假更新服务器、打包更新测试脚本
-├─ docs/AUTO_UPDATE_TESTING.md  自动更新三种测试模式
-├─ build/                       图标资源（icon.png / icon.ico / icon.icns）
-├─ resources/                   运行时图标（icon.png / icon.ico）
-├─ .qa/                         2026-11-26 QA 使用的临时脚本（untracked，可删）
-└─ electron-builder.yml         打包与 NSIS 配置
+polarnight/                        npm workspaces 根
+├─ apps/
+│  ├─ desktop/                     Electron 桌面客户端
+│  │  ├─ src/                      main / preload / shared / renderer
+│  │  ├─ build/ resources/         图标资源
+│  │  ├─ scripts/                  假更新服务器、打包更新测试脚本
+│  │  ├─ electron.vite.config.ts   electron-vite 构建配置
+│  │  ├─ electron-builder.yml      打包与 NSIS 配置
+│  │  └─ tsconfig.node.json / tsconfig.web.json
+│  └─ server/                      后端 API + Socket.IO
+│     ├─ src/                      index.ts、routes|controllers、services、data、middleware、utils、socket
+│     ├─ database/
+│     │  ├─ migrations/            仅 0001_v1_baseline.sql（完整 V1）
+│     │  ├─ scripts/               migrate.ts、seed-test-users.ts
+│     │  └─ TEST_ACCOUNTS.md       固定测试账号说明（本地使用）
+│     └─ tsconfig.json / tsconfig.scripts.json
+├─ packages/                       跨端共享包（当前仅脚手架，未提取业务代码）
+│  ├─ shared-types/                @polarnight/shared-types
+│  ├─ shared-utils/                @polarnight/shared-utils
+│  ├─ api-client/                  @polarnight/api-client
+│  └─ socket-client/               @polarnight/socket-client
+├─ .qa/                            接口回归与 GUI 走查脚本
+├─ docs/AUTO_UPDATE_TESTING.md     自动更新三种测试模式
+├─ tsconfig.base.json              共享 TS 编译选项
+└─ package.json                    统一脚本入口（workspaces 根）
 ```
 
 ### 1.4 数据职责
 
 - PostgreSQL 是消息、好友、好友申请、会话元数据、已读位置、资料与头像 URL 的权威源；同时保存 Refresh Token 哈希。
 - 服务端消息默认保留 30 天（`MESSAGE_RETENTION_DAYS`），每小时清理，读取时同样按保留期过滤。
-- 头像文件保存在磁盘（`AVATAR_DIR`，默认 `server/uploads/avatars`），数据库只存 `/uploads/avatars/<uuid>.webp`。
+- 头像文件保存在磁盘（`AVATAR_DIR`，默认 `apps/server/uploads/avatars`），数据库只存 `/uploads/avatars/<uuid>.webp`。
 - 客户端 SQLite 是消息读缓存与会话入口缓存：同步到的消息、每好友同步游标、会话条目（含置顶/免打扰/隐藏的本地镜像、`last_opened_at_us`）。
 - 客户端会话列表从服务端 `GET /api/conversations` 取成员、排序、置顶/免打扰/隐藏与元数据；接口失败时回退本地 `chat_entries`。
 - 本地写入失败只告警，不影响聊天主流程。
@@ -97,19 +84,18 @@ polarnight/
 ### 1.5 环境与命令
 
 ```bash
-npm install                       # 根目录
-cd server && npm install && cd .. # 服务端依赖
+npm install                       # 仓库根目录：安装全部 workspace 依赖
 
-cd server && npm run dev          # 后端（默认 3000，读取 server/.env）
+npm run dev:server                # 后端（默认 3000，读取 apps/server/.env）
 npm run dev                       # 桌面端开发
 
 npm run db:migrate                # 迁移（需 DATABASE_URL，脚本不自动读 .env）
 npm run db:seed-test-users        # 固定测试账号
 
-npm run typecheck
-npm run lint
-npm run build
-cd server && npm run typecheck && npm run build
+npm run typecheck                 # 桌面端 + 服务端（共享包用 npm run typecheck:packages）
+npm run lint                       # 全仓库 ESLint
+npm run build                     # 桌面端 + 服务端
+npm run build:server              # 仅服务端
 
 npm run build:win
 VITE_API_BASE_URL=http://localhost:3000 npm run build:unpack   # win-unpacked（测试用）
@@ -126,7 +112,7 @@ QA_DATABASE_URL='postgresql://mychatapp_user:<password>@127.0.0.1:5432/mychatapp
 
 - 客户端构建期：`VITE_API_BASE_URL`（正式构建使用 `.env.production` 中的 `http://149.248.17.85:3000`；未配置时生产 CSP 只允许 `'self'`，登录会失败）。
 - 客户端运行期：`POLARNIGHT_UPDATE_URL` 仅用于本地自动更新测试，会强制改用 Generic 假更新服务器；正式版更新源由安装包内 `app-update.yml` 提供，不需要该变量，也不允许填 GitHub 地址。
-- `.env.production` 被 `.gitignore` 的 `.env.*` 规则忽略：新克隆仓库后需手动创建一行 `VITE_API_BASE_URL=http://149.248.17.85:3000`，或在构建命令中直接提供同名环境变量（命令行优先于该文件）。
+- `apps/desktop/.env.production` 被 `.gitignore` 的 `.env.*` 规则忽略：新克隆仓库后需手动创建一行 `VITE_API_BASE_URL=http://149.248.17.85:3000`，或在构建命令中直接提供同名环境变量（命令行优先于该文件）。
 - 服务端：`PORT`、`HOST`（监听地址，默认 `127.0.0.1`，生产不要改成 `0.0.0.0`）、`DATABASE_URL`、`CORS_ORIGIN`（逗号分隔，拒绝 `*` 与 `null`）、`JWT_SECRET`（≥32 字节）、`ACCESS_TOKEN_TTL_SECONDS`（默认 900）、`MESSAGE_RETENTION_DAYS`（默认 30）、`AVATAR_DIR`（头像目录，生产需持久化）、`TRUST_PROXY`（可信反向代理地址，逗号分隔；默认不设置=不信任任何转发头）。
 - 本地库测试：`POLARNIGHT_LOCAL_STORAGE_QUOTA_MB` 可临时缩小 SQLite 容量。
 
@@ -159,7 +145,7 @@ QA_DATABASE_URL='postgresql://mychatapp_user:<password>@127.0.0.1:5432/mychatapp
 
 ### 2.2 PostgreSQL V1（服务端）
 
-- 迁移目录只有 `database/migrations/0001_v1_baseline.sql`；`npm run db:migrate` 以文件名字典序执行。
+- 迁移目录只有 `apps/server/database/migrations/0001_v1_baseline.sql`；`npm run db:migrate` 以文件名字典序执行。
 - 版本记录：`schema_migrations(version VARCHAR PK, applied_at TIMESTAMPTZ)`；迁移成功后自动清理指向已删除文件的旧版本行。
 - 序列：`users_id_seq`（内部 ID）与 `users_uid_seq`（公开 UID，`MINVALUE 10000`、`START 10001`，UID 10000 永久预留给系统账号，删除账号不回收）。
 - 表与要点：
@@ -417,9 +403,9 @@ QA_DATABASE_URL='postgresql://mychatapp_user:<password>@127.0.0.1:5432/mychatapp
 ### 9.2 必须配置
 
 - `DATABASE_URL`（生产库、最小权限账号）、`JWT_SECRET`（≥32 字节随机）、`PORT`、`CORS_ORIGIN`（`app://mychatapp` + 必要的正式来源）、`MESSAGE_RETENTION_DAYS`、`AVATAR_DIR`（持久化卷，如 `/var/lib/mychatapp/uploads`）。
-- 数据库执行迁移：`DATABASE_URL=... npx tsx database/scripts/migrate.ts migrate`。
+- 数据库执行迁移：在仓库根目录 `DATABASE_URL=... npm run db:migrate`（等价于 `apps/server` 下 `tsx database/scripts/migrate.ts migrate`）。
 - 反向代理必须：透传 `Authorization`、支持 WebSocket（`/socket.io/` 升级）、上传体积上限 ≥6MB、`/uploads/` 由服务端静态或代理直出、HTTPS 证书。
-- 监听地址：服务端 `httpServer.listen(PORT, HOST)`，`HOST` 默认 `127.0.0.1`（`server/.env.example` 已给出），即只有本机 Nginx 能访问 Node 业务端口；`HOST` 可用环境变量覆盖，但生产环境不要设置为 `0.0.0.0`/`::`。
+- 监听地址：服务端 `httpServer.listen(PORT, HOST)`，`HOST` 默认 `127.0.0.1`（`apps/server/.env.example` 已给出），即只有本机 Nginx 能访问 Node 业务端口；`HOST` 可用环境变量覆盖，但生产环境不要设置为 `0.0.0.0`/`::`。
 - 真实客户端 IP（限流依赖）：Node 只监听 `127.0.0.1`，Nginx 与 Node 同机时设置
   `TRUST_PROXY=127.0.0.1`；Nginx 必须覆盖转发头，避免客户端伪造：
 
@@ -483,7 +469,7 @@ QA_DATABASE_URL='postgresql://mychatapp_user:<password>@127.0.0.1:5432/mychatapp
 | `test_charlie` | 测试用户 C | 10003 | 次要接收方           |
 | `test_david`   | 测试用户 D | 10004 | 加好友/申请/删除验证 |
 
-- 密码与数据管理规则见 `database/TEST_ACCOUNTS.md`（仅本地开发，不要用于正式环境）。
+- 密码与数据管理规则见 `apps/server/database/TEST_ACCOUNTS.md`（仅本地开发，不要用于正式环境）。
 - `db:seed-test-users` 只保证 Alice ↔ Bob；其他关系可能需手工补。
 - 当前 QA 使用独立库 `mychatapp_qa`，未改动 `mychatapp` 的业务数据；QA 账号不应带入生产。
 - 本机服务与端口在 QA 结束后已停止：3000、3999、9222–9232 无监听；无 `polarnight.exe` 进程。
