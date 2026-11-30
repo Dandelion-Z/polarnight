@@ -53,8 +53,10 @@ export function createMemoryStorage(initial = {}) {
   const state = {
     accessToken: initial.accessToken ?? null,
     refreshToken: initial.refreshToken ?? null,
+    pendingRefresh: initial.pendingRefresh ?? null,
     cleared: 0,
-    saved: []
+    saved: [],
+    pendingSaved: []
   }
 
   return {
@@ -70,8 +72,31 @@ export function createMemoryStorage(initial = {}) {
       state.cleared += 1
       state.accessToken = null
       state.refreshToken = null
+    },
+    getPendingRefresh: () => state.pendingRefresh,
+    savePendingRefresh: (pending) => {
+      state.pendingRefresh = pending
+      state.pendingSaved.push(pending)
+    },
+    clearPendingRefresh: () => {
+      state.pendingRefresh = null
     }
   }
+}
+
+/**
+ * 构造一个"没有拿到 HTTP 响应"的 axios 错误。
+ *
+ * `code` 为 'ECONNABORTED' 表示超时，其余（'ERR_NETWORK'）表示断网 / DNS / 连接失败。
+ */
+export function networkError(config, code = 'ERR_NETWORK') {
+  return new axios.AxiosError(
+    code === 'ECONNABORTED' ? 'timeout of 15000ms exceeded' : 'Network Error',
+    code,
+    config,
+    null,
+    undefined
+  )
 }
 
 export function jsonBody(data) {

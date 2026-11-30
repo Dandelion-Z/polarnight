@@ -1,22 +1,26 @@
 import { Stack } from 'expo-router'
-import { AppProviders } from '@/providers/app-providers'
 import { palette } from '@/config/theme'
+import { AppProviders } from '@/providers/app-providers'
+import { AuthStatusScreens } from '@/components/auth/status-screens-gate'
 
 /**
- * 根布局：Expo Router 的导航容器 + 全局 Provider。
- * 之后新增登录、聊天等页面时，只需要在 src/app 下添加对应的路由文件。
+ * 根布局：Provider + 认证状态门禁 + 路由栈。
+ *
+ * 认证恢复期间（initializing）与恢复暂时失败（unavailable）时，
+ * 直接渲染全屏状态页而**不挂载 Stack**，这样登录页和首页都不会提前出现，
+ * 也就没有闪烁；同时 Expo Router 的路由不会被反复 push/replace。
  */
 export default function RootLayout(): React.JSX.Element {
   return (
     <AppProviders>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: palette.background }
-        }}
-      >
-        <Stack.Screen name="index" />
-      </Stack>
+      <AuthStatusScreens>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: palette.background }
+          }}
+        />
+      </AuthStatusScreens>
     </AppProviders>
   )
 }

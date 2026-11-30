@@ -1,12 +1,11 @@
 import axios, { type AxiosInstance } from 'axios'
-import type { LoginResult, RefreshResponse } from '@polarnight/shared-types'
-import { ApiError, toApiError } from './errors.js'
-import { createRefreshRequestId } from './requestId.js'
+import type { LoginResult } from '@polarnight/shared-types'
+import { createRefreshController } from './refresh.js'
 import { installInterceptors } from './interceptors.js'
 import {
   toAuthTokens,
-  type AuthRequestConfig,
   type CreateApiClientOptions,
+  type PendingRefresh,
   type SessionManager
 } from './types.js'
 import { createAuthApi, type AuthApi } from '../auth/index.js'
@@ -56,6 +55,8 @@ export type ApiClient = {
  * - 不读取任何环境变量，baseURL 由应用层注入。
  * - 不直接访问 SecureStore / safeStorage / localStorage，全部通过 `tokenStorage`。
  * - 401 自动刷新并重放一次；并发 401 只会触发一次刷新请求。
+ * - 刷新使用幂等 requestId：网络失败后重试会复用同一个 ID（服务端 5 分钟内可重放）。
+ * - 只有终止性认证失效才会清理凭证并触发 `onAuthCleared`。
  */
 export function createApiClient(options: CreateApiClientOptions): ApiClient {
   const baseURL = normalizeBaseUrl(options.baseURL)
@@ -90,75 +91,42 @@ export function createApiClient(options: CreateApiClientOptions): ApiClient {
       }
 
       await storage.clearTokens()
+
+      // 凭证都没了，待重试的刷新记录也必须一起作废
+      await session.clearPendingRefresh()
+    },
+    async getPendingRefresh(): Promise<PendingRefresh | null> {
+      return storage?.getPendingRefresh?.() ?? null
+    },
+    async savePendingRefresh(pending: PendingRefresh): Promise<void> {
+      await storage?.savePendingRefresh?.(pending)
+    },
+    async clearPendingRefresh(): Promise<void> {
+      await storage?.clearPendingRefresh?.()
     }
   }
 
-  async function clearAuthState(error: ApiError): Promise<void> {
-    try {
-      await session.clearTokens()
-    } catch {
-      // 清理存储失败不应掩盖原始认证错误
-    }
-
-    options.onAuthCleared?.(error)
-  }
-
-  // 同一时间只允许一个刷新请求；所有并发 401 复用同一个 Promise
-  let refreshPromise: Promise<string> | null = null
-
-  async function performRefresh(): Promise<string> {
-    const refreshToken = await session.getRefreshToken()
-
-    if (!refreshToken) {
-      const error = new ApiError(401, '登录已过期，请重新登录')
-      await clearAuthState(error)
-      throw error
-    }
-
-    try {
-      // 一次逻辑刷新只生成一个 requestId：并发 401 共享同一 Promise，
-      // 因此也只会在服务端留下一条幂等记录。
-      const { data } = await http.post<RefreshResponse>(
-        '/api/auth/refresh',
-        { refreshToken, refreshRequestId: createRefreshRequestId() },
-        { skipAuth: true } as AuthRequestConfig
-      )
-
-      await session.saveTokens(data.data)
-      return data.data.accessToken
-    } catch (error) {
-      const apiError = toApiError(error)
-      await clearAuthState(apiError)
-      throw apiError
-    }
-  }
-
-  function refreshAccessToken(): Promise<string> {
-    if (refreshPromise) {
-      return refreshPromise
-    }
-
-    const promise = performRefresh().finally(() => {
-      refreshPromise = null
-    })
-
-    refreshPromise = promise
-    return promise
-  }
+  const refresh = createRefreshController({
+    http,
+    session,
+    onAuthCleared: options.onAuthCleared,
+    now: options.now,
+    idempotencyWindowMs: options.refreshIdempotencyWindowMs
+  })
 
   installInterceptors(http, {
     storage,
-    refreshAccessToken
+    refreshAccessToken: refresh.refreshTokens
   })
 
   return {
     http,
-    auth: createAuthApi(http, session),
+    auth: createAuthApi(http, session, refresh.refreshSession),
     profile: createProfileApi(http),
     friends: createFriendsApi(http),
     conversations: createConversationsApi(http),
     messages: createMessagesApi(http),
-    refreshTokens: refreshAccessToken,
+    refreshTokens: refresh.refreshTokens,
     clearTokens: () => session.clearTokens()
   }
 }

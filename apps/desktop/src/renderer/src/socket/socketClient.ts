@@ -188,23 +188,38 @@ function createSocket(): Socket {
     notifyStatus('connected')
   })
 
-  // 被其他登录替换：先标记，再断开，确保不被 disconnect 处理器覆盖成普通断开
-  let replacedByOtherSession = false
+  // 同一 Session 的连接被新连接替换（例如重复打开窗口）：不是被踢下线，Session 仍然有效
+  let replacedBySameSession = false
+  // Session 已被服务端撤销：必须停止重连并清理登录态
+  let revokedByServer = false
 
-  instance.on('session:replaced', () => {
-    replacedByOtherSession = true
+  instance.on('connection:replaced', () => {
+    replacedBySameSession = true
     notifyPresence(null)
-    // 服务端已断开旧连接，这里同时停止自动重连，避免旧客户端反复顶掉新客户端
+    // 服务端断开旧连接；这里停止自动重连，避免两个窗口互相顶替
     instance.io.reconnection(false)
     instance.disconnect()
     notifyStatus('replaced')
   })
 
+  instance.on('session:revoked', () => {
+    revokedByServer = true
+    notifyPresence(null)
+    instance.io.reconnection(false)
+    instance.disconnect()
+    notifyStatus('revoked')
+  })
+
+  // Access Token 到期：Session 仍有效，等待应用刷新 Token 后重新连接
+  instance.on('session:token-expired', () => {
+    notifyStatus('disconnected')
+  })
+
   instance.on('disconnect', () => {
     notifyPresence(null)
 
-    // 认证失败/被替换时保持专用状态，不要被普通断开覆盖
-    if (status === 'unauthorized' || replacedByOtherSession) {
+    // 认证失败 / 被替换 / 被撤销时保持专用状态，不要被普通断开覆盖
+    if (status === 'unauthorized' || replacedBySameSession || revokedByServer) {
       return
     }
 
@@ -224,6 +239,33 @@ function createSocket(): Socket {
 
     // 网络错误：交给 Socket.IO 自动重连
     notifyStatus('disconnected')
+  })
+
+  instance.on('presence:update', (payload: unknown) => {
+    if (typeof payload !== 'object' || payload === null) {
+      return
+    }
+
+    const { userId: friendId, online } = payload as { userId?: unknown; online?: unknown }
+
+    if (typeof friendId !== 'string' || typeof online !== 'boolean') {
+      return
+    }
+
+    // 只有在已经收到过快照后才做增量更新，避免用不完整数据覆盖未知状态
+    if (!presenceSnapshot) {
+      return
+    }
+
+    const ids = new Set(presenceSnapshot.onlineFriendIds)
+
+    if (online) {
+      ids.add(friendId)
+    } else {
+      ids.delete(friendId)
+    }
+
+    notifyPresence({ onlineFriendIds: [...ids] })
   })
 
   instance.on('presence:snapshot', (payload: unknown) => {
@@ -251,7 +293,7 @@ function createSocket(): Socket {
   })
 
   instance.io.on('reconnect_attempt', () => {
-    if (status !== 'unauthorized' && status !== 'replaced') {
+    if (status !== 'unauthorized' && status !== 'replaced' && status !== 'revoked') {
       notifyStatus('connecting')
     }
   })

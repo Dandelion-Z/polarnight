@@ -4,7 +4,10 @@ import type { AuthRequestConfig, TokenStorage } from './types.js'
 
 export type InterceptorDeps = {
   storage?: TokenStorage
-  /** 执行一次刷新（内部已做并发合并）；失败时抛出 ApiError 并清理认证状态 */
+  /**
+   * 执行一次刷新（内部已做并发合并与幂等重试）。
+   * 只有终止性认证失效才会清理凭证；网络 / 超时 / 429 / 5xx 会原样抛出并保留凭证。
+   */
   refreshAccessToken: () => Promise<string>
 }
 

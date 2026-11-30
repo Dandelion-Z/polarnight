@@ -13,14 +13,20 @@ export {
   RequestCancelledError,
   extractErrorCode,
   extractErrorMessage,
+  isTerminalRefreshError,
+  TERMINAL_REFRESH_CODES,
+  UNRECOVERABLE_REFRESH_CODES,
   toApiError
 } from './client/errors.js'
+export { DEFAULT_REFRESH_IDEMPOTENCY_WINDOW_MS, createRefreshController } from './client/refresh.js'
+export type { RefreshController } from './client/refresh.js'
 export { installInterceptors } from './client/interceptors.js'
 export { toAuthTokens } from './client/types.js'
 export type {
   AuthRequestConfig,
   AuthTokens,
   CreateApiClientOptions,
+  PendingRefresh,
   RequestOptions,
   SessionManager,
   TokenStorage

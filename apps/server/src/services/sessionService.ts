@@ -1,5 +1,6 @@
 import { pool } from '../database/pool'
 import type { DevicePlatform, SessionInfo, SessionRevokeReason } from '@polarnight/shared-types'
+import { notifySessionsRevoked } from '../socket/realtime'
 
 /** 每个账号允许同时存在的有效 Session 数量上限 */
 export const MAX_ACTIVE_SESSIONS = 10
@@ -34,6 +35,87 @@ export type CreatedSession = {
 export type ValidatedSession = {
   sessionId: string
   userId: string
+  platform: DevicePlatform
+}
+
+export type PendingSessionRevocation = {
+  sessionId: string
+  reason: SessionRevokeReason
+  revokedAt: string
+}
+
+/**
+ * 事务内已经撤销、但尚未提交的 Session。
+ *
+ * 撤销可能发生在事务中途（重新登录、设备上限、改密、重放……），此时绝不能发送
+ * `session:revoked`：事务一旦回滚，用户会被误踢下线。因此这里按执行器（连接）暂存，
+ * 由调用方在 COMMIT 之后通过 `commitTransaction()` 统一发送，ROLLBACK 时丢弃。
+ */
+const pendingRevocations = new WeakMap<object, Map<string, PendingSessionRevocation>>()
+
+function isTransactionClient(executor: Executor): boolean {
+  return executor !== pool
+}
+
+function recordPendingRevocation(executor: Executor, entry: PendingSessionRevocation): void {
+  if (!isTransactionClient(executor)) {
+    // 没有事务包裹时，撤销已经立即生效，可以直接通知
+    notifySessionsRevoked([entry])
+    return
+  }
+
+  const key = executor as object
+  let entries = pendingRevocations.get(key)
+
+  if (!entries) {
+    entries = new Map<string, PendingSessionRevocation>()
+    pendingRevocations.set(key, entries)
+  }
+
+  entries.set(entry.sessionId, entry)
+}
+
+/** 取出并清空待发送的撤销通知（不发送；供 commit/rollback 使用） */
+function takePendingRevocations(executor: Executor): PendingSessionRevocation[] {
+  const key = executor as object
+  const entries = pendingRevocations.get(key)
+
+  if (!entries) {
+    return []
+  }
+
+  pendingRevocations.delete(key)
+  return [...entries.values()]
+}
+
+/**
+ * 提交事务，并在提交成功后发送 Session 撤销通知。
+ *
+ * 通知失败只记录日志，不会影响已经提交的撤销结果。
+ */
+export async function commitTransaction(executor: Executor): Promise<void> {
+  await executor.query('COMMIT')
+  const entries = takePendingRevocations(executor)
+
+  if (entries.length > 0) {
+    try {
+      notifySessionsRevoked(entries)
+    } catch (error) {
+      console.error(
+        '[session] 发送 Session 撤销通知失败：',
+        error instanceof Error ? error.message : String(error)
+      )
+    }
+  }
+}
+
+/** 回滚事务，并丢弃本次事务内暂存的撤销通知 */
+export async function rollbackTransaction(executor: Executor): Promise<void> {
+  try {
+    await executor.query('ROLLBACK')
+  } finally {
+    takePendingRevocations(executor)
+  }
 }
 
 export type SessionListEntry = SessionInfo
@@ -102,8 +184,8 @@ export async function validateSession(
     return null
   }
 
-  const result = await executor.query<{ id: string; user_id: string }>(
-    `SELECT id, user_id
+  const result = await executor.query<{ id: string; user_id: string; platform: string }>(
+    `SELECT id, user_id, platform
        FROM user_sessions
       WHERE id = $1::bigint
         AND revoked_at IS NULL
@@ -117,7 +199,11 @@ export async function validateSession(
     return null
   }
 
-  return { sessionId: String(row.id), userId: String(row.user_id) }
+  return {
+    sessionId: String(row.id),
+    userId: String(row.user_id),
+    platform: String(row.platform) as DevicePlatform
+  }
 }
 
 /** 读取 Session（不判断有效性），用于错误分类与设备列表 */
@@ -132,10 +218,11 @@ export async function getSession(
   const result = await executor.query<{
     id: string
     user_id: string
+    platform: string
     revoked_at: Date | string | null
     expired: boolean
   }>(
-    `SELECT id, user_id, revoked_at, expires_at <= CURRENT_TIMESTAMP AS expired
+    `SELECT id, user_id, platform, revoked_at, expires_at <= CURRENT_TIMESTAMP AS expired
        FROM user_sessions
       WHERE id = $1::bigint`,
     [sessionId]
@@ -150,6 +237,7 @@ export async function getSession(
   return {
     sessionId: String(row.id),
     userId: String(row.user_id),
+    platform: String(row.platform) as DevicePlatform,
     revoked: row.revoked_at !== null,
     expired: row.expired === true
   }
@@ -170,12 +258,13 @@ export async function revokeSession(
     return false
   }
 
-  const result = await executor.query(
+  const result = await executor.query<{ revoked_at: Date | string }>(
     `UPDATE user_sessions
         SET revoked_at = CURRENT_TIMESTAMP,
             revoke_reason = $2
       WHERE id = $1::bigint
-        AND revoked_at IS NULL`,
+        AND revoked_at IS NULL
+      RETURNING revoked_at`,
     [sessionId, reason]
   )
 
@@ -186,6 +275,18 @@ export async function revokeSession(
         AND revoked_at IS NULL`,
     [sessionId]
   )
+
+  const row = result.rows[0]
+
+  if (!row) {
+    return false
+  }
+
+  recordPendingRevocation(executor, {
+    sessionId,
+    reason,
+    revokedAt: toIsoString(row.revoked_at)
+  })
 
   return (result.rowCount ?? 0) > 0
 }
@@ -255,16 +356,25 @@ export async function expireStaleSessions(userId: string, executor: Executor): P
     [sessionIds]
   )
 
-  await executor.query(
+  const marked = await executor.query<{ id: string; revoked_at: Date | string }>(
     `UPDATE user_sessions
         SET revoked_at = CURRENT_TIMESTAMP,
             revoke_reason = 'expired'
       WHERE id = ANY($1::bigint[])
-        AND revoked_at IS NULL`,
+        AND revoked_at IS NULL
+      RETURNING id, revoked_at`,
     [sessionIds]
   )
 
-  return sessionIds
+  for (const row of marked.rows) {
+    recordPendingRevocation(executor, {
+      sessionId: String(row.id),
+      reason: 'expired',
+      revokedAt: toIsoString(row.revoked_at)
+    })
+  }
+
+  return marked.rows.map((row) => String(row.id))
 }
 
 /** 有效 Session 数量：未撤销且未过期 */
@@ -437,13 +547,19 @@ export async function findUserSession(
     return null
   }
 
-  const result = await executor.query<{ id: string; user_id: string }>(
-    `SELECT id, user_id FROM user_sessions
+  const result = await executor.query<{ id: string; user_id: string; platform: string }>(
+    `SELECT id, user_id, platform FROM user_sessions
       WHERE id = $1::bigint AND user_id = $2::bigint`,
     [sessionId, userId]
   )
 
   const row = result.rows[0]
 
-  return row ? { sessionId: String(row.id), userId: String(row.user_id) } : null
+  return row
+    ? {
+        sessionId: String(row.id),
+        userId: String(row.user_id),
+        platform: String(row.platform) as DevicePlatform
+      }
+    : null
 }

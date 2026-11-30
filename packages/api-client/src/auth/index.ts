@@ -4,7 +4,6 @@ import type {
   LoginResponse,
   LoginResult,
   LogoutResponse,
-  RefreshResponse,
   RegisterRequest,
   RegisterResponse,
   RegisteredUser,
@@ -13,7 +12,6 @@ import type {
   SessionsResponse
 } from '@polarnight/shared-types'
 import { ApiError } from '../client/errors.js'
-import { createRefreshRequestId } from '../client/requestId.js'
 import type { AuthRequestConfig, RequestOptions, SessionManager } from '../client/types.js'
 
 /** POST /api/auth/logout 可以不带 body（服务端此时不做任何撤销） */
@@ -26,7 +24,7 @@ export type LogoutInput = {
 export type RefreshOptions = RequestOptions & {
   /**
    * 幂等请求 ID；网络超时后用同一个 ID 重试可安全拿到同一结果。
-   * 省略时自动生成新的 UUID。
+   * 省略时复用尚未确认结果的刷新记录（若还在 5 分钟幂等窗口内），否则生成新的 UUID。
    */
   refreshRequestId?: string
 }
@@ -37,8 +35,15 @@ export type RefreshOptions = RequestOptions & {
  * 登录 / 注册 / 刷新 / 登出本身不携带 Access Token，标记 `skipAuth`，
  * 出现 401 也不触发自动刷新（否则会形成循环）。
  * 设备管理接口需要登录，因此不带 `skipAuth`。
+ *
+ * `refreshSession` 由 createApiClient 注入：手动刷新与拦截器自动刷新共用
+ * 同一个单飞流程和同一套 requestId / 失败分类规则。
  */
-export function createAuthApi(http: AxiosInstance, session: SessionManager): AuthApi {
+export function createAuthApi(
+  http: AxiosInstance,
+  session: SessionManager,
+  refreshSession: (refreshRequestId?: string) => Promise<LoginResult>
+): AuthApi {
   const skipAuth: AuthRequestConfig['skipAuth'] = true
 
   return {
@@ -77,20 +82,7 @@ export function createAuthApi(http: AxiosInstance, session: SessionManager): Aut
         throw new ApiError(401, '登录已过期，请重新登录')
       }
 
-      const { data } = await http.post<RefreshResponse>(
-        '/api/auth/refresh',
-        {
-          refreshToken,
-          refreshRequestId: options.refreshRequestId ?? createRefreshRequestId()
-        },
-        {
-          skipAuth,
-          signal: options.signal
-        } as AuthRequestConfig
-      )
-
-      await session.saveTokens(data.data)
-      return data.data
+      return refreshSession(options.refreshRequestId)
     },
 
     /**

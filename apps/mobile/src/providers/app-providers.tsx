@@ -2,6 +2,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { StatusBar } from 'expo-status-bar'
 
+import { ConversationCacheSync } from '@/conversations/conversation-cache-sync'
+import { AuthProvider } from './auth-provider'
+import { SocketProvider } from './socket-provider'
+
 /**
  * 全局 Provider 组合：TanStack Query + 状态栏。
  *
@@ -23,8 +27,13 @@ const queryClient = new QueryClient({
 export function AppProviders({ children }: { children: ReactNode }): React.JSX.Element {
   return (
     <QueryClientProvider client={queryClient}>
-      <StatusBar style="light" />
-      {children}
+      <AuthProvider>
+        <SocketProvider>
+          <ConversationCacheSync />
+          <StatusBar style="light" />
+          {children}
+        </SocketProvider>
+      </AuthProvider>
     </QueryClientProvider>
   )
 }

@@ -10,6 +10,12 @@
       "channel": "development",
       "ios": {
         "simulator": true
+      },
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "POLARNIGHT_BUILD_PROFILE": "development"
       }
     },
     "preview": {
@@ -17,11 +23,28 @@
       "channel": "preview",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "POLARNIGHT_BUILD_PROFILE": "preview"
       }
     },
     "production": {
       "channel": "production",
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "POLARNIGHT_BUILD_PROFILE": "production"
+      }
+    },
+    "development:device": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "channel": "development",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "POLARNIGHT_BUILD_PROFILE": "development:device"
+      }
     }
   },
   "submit": {

@@ -425,11 +425,11 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
     [refreshAccessToken]
   )
 
-  // 同一账号在其他位置登录：服务端会先发 session:replaced 再断开旧连接
+  // 当前设备的 Session 被服务端撤销：清理登录态并回到登录页
   useEffect(() => {
     const unsubscribe = subscribeSocketStatus((nextStatus) => {
-      if (nextStatus === 'replaced') {
-        setNotice('该账号已在其他位置登录，当前设备已退出。')
+      if (nextStatus === 'revoked') {
+        setNotice('当前设备登录已失效，请重新登录。')
         logout()
       }
     })

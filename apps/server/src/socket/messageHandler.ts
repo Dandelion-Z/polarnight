@@ -6,6 +6,7 @@ import {
   sendMessage
 } from '../services/messageService'
 import type { MessageSendAck } from '@polarnight/shared-types'
+import { emitToUser, emitToUserExceptSocket } from './realtime'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ID_PATTERN = /^[1-9]\d*$/
@@ -22,8 +23,6 @@ type ParsedPayload = {
 
 type ValidationResult =
   { ok: true; value: ParsedPayload } | { ok: false; code: string; message: string }
-
-type RecipientSocketResolver = (userId: string) => Socket | undefined
 
 function fail(code: string, message: string): ValidationResult {
   return { ok: false, code, message }
@@ -69,11 +68,7 @@ function validatePayload(payload: unknown): ValidationResult {
   }
 }
 
-export function registerMessageHandler(
-  socket: Socket,
-  senderId: string,
-  resolveRecipientSocket: RecipientSocketResolver
-): void {
+export function registerMessageHandler(socket: Socket, senderId: string): void {
   socket.on('message:send', async (payload: unknown, ack: unknown) => {
     // ACK 由客户端提供；没有 ack 回调时无法确认结果，直接忽略
     if (typeof ack !== 'function') {
@@ -102,14 +97,17 @@ export function registerMessageHandler(
 
       respond({ ok: true, message: result.message })
 
-      // 只有首次成功写入才推送；重复请求只返回 ACK。
-      // 自我消息就是本人发给自己的备忘录，ACK 已经足够，不再向同一连接推送，避免重复展示。
-      if (result.created && toUserId !== senderId) {
+      // 只有首次成功写入才推送；同 messageId 重试只返回 ACK，绝不重复广播。
+      if (result.created) {
         try {
-          const recipientSocket = resolveRecipientSocket(toUserId)
-
-          if (recipientSocket?.connected) {
-            recipientSocket.emit('message:new', result.message)
+          if (toUserId === senderId) {
+            // 自我消息：发给本人的其他设备，排除当前发起连接
+            emitToUserExceptSocket(senderId, 'message:new', result.message, socket.id)
+          } else {
+            // 接收方所有在线设备
+            emitToUser(toUserId, 'message:new', result.message)
+            // 发送方其他在线设备（排除当前连接），保证多端会话同步
+            emitToUserExceptSocket(senderId, 'message:new', result.message, socket.id)
           }
         } catch (error) {
           // 推送失败不能把已提交的消息判定为发送失败

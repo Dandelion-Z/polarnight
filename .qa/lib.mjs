@@ -106,8 +106,8 @@ export function qaDeviceId(seed = '') {
 }
 
 /** 构造登录用的设备信息 */
-export function qaDevice(deviceId = qaDeviceId()) {
-  return { deviceId, platform: 'windows', deviceName: 'QA Runner' }
+export function qaDevice(deviceId = qaDeviceId(), platform = 'windows') {
+  return { deviceId, platform, deviceName: `QA Runner (${platform})` }
 }
 
 export async function login(username, password = PASSWORD, options = {}) {

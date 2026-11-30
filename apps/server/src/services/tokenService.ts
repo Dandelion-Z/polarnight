@@ -6,7 +6,9 @@ import { recordDailyLoginActivity } from './activityService'
 import {
   PERSISTENT_SESSION_TTL_SECONDS,
   TEMPORARY_SESSION_TTL_SECONDS,
+  commitTransaction,
   revokeSession,
+  rollbackTransaction,
   validateSession
 } from './sessionService'
 import {
@@ -152,10 +154,10 @@ export async function revokeRefreshToken(
   try {
     await client.query('BEGIN')
     const revoked = await revokeSession(String(sessionId), reason, client)
-    await client.query('COMMIT')
+    await commitTransaction(client)
     return revoked
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {})
+    await rollbackTransaction(client).catch(() => {})
     throw error
   } finally {
     client.release()
@@ -246,7 +248,7 @@ export async function rotateRefreshToken(input: {
 
     if (!row) {
       // 旧认证体系（无 Session）或未知 Token：一律拒绝
-      await client.query('ROLLBACK')
+      await rollbackTransaction(client)
       throw new InvalidRefreshTokenError('SESSION_NOT_FOUND')
     }
 
@@ -258,7 +260,7 @@ export async function rotateRefreshToken(input: {
 
     if (cached) {
       if (cached.sessionId !== sessionId || cached.tokenHash !== tokenHash) {
-        await client.query('ROLLBACK')
+        await rollbackTransaction(client)
         throw new IdempotencyConflictError()
       }
 
@@ -267,7 +269,7 @@ export async function rotateRefreshToken(input: {
       if (!session) {
         // Session 已撤销 / 过期：即使缓存存在也不得返回旧凭证
         await revokeSession(sessionId, 'expired', client)
-        await client.query('COMMIT')
+        await commitTransaction(client)
         throw new InvalidRefreshTokenError()
       }
 
@@ -276,45 +278,45 @@ export async function rotateRefreshToken(input: {
       try {
         payload = decryptRefreshResult(cached)
       } catch {
-        await client.query('ROLLBACK')
+        await rollbackTransaction(client)
         throw new IdempotencyConflictError()
       }
 
-      await client.query('COMMIT')
+      await commitTransaction(client)
       return payload
     }
 
     // Session 已撤销
     if (row.session_revoked_at !== null) {
-      await client.query('ROLLBACK')
+      await rollbackTransaction(client)
       throw new InvalidRefreshTokenError('SESSION_REVOKED')
     }
 
     // Session 过期：同事务撤销它全部 Token
     if (new Date(row.session_expires_at).getTime() <= Date.now()) {
       await revokeSession(sessionId, 'expired', client)
-      await client.query('COMMIT')
+      await commitTransaction(client)
       throw new InvalidRefreshTokenError('SESSION_EXPIRED')
     }
 
     // 用户已被删除
     if (row.is_deleted) {
       await revokeSession(sessionId, 'admin', client)
-      await client.query('COMMIT')
+      await commitTransaction(client)
       throw new InvalidRefreshTokenError('SESSION_REVOKED')
     }
 
     // 旧 Token 已被轮换，且没有匹配的幂等记录 → 重放：只撤销该 Session
     if (row.revoked_at !== null) {
       await revokeSession(sessionId, 'replay', client)
-      await client.query('COMMIT')
+      await commitTransaction(client)
       throw new InvalidRefreshTokenError('REFRESH_REPLAY')
     }
 
     // Token 本身过期
     if (new Date(row.expires_at).getTime() <= Date.now()) {
       await revokeSession(sessionId, 'expired', client)
-      await client.query('COMMIT')
+      await commitTransaction(client)
       throw new InvalidRefreshTokenError('SESSION_EXPIRED')
     }
 
@@ -374,7 +376,7 @@ export async function rotateRefreshToken(input: {
       payload: encrypted
     })
 
-    await client.query('COMMIT')
+    await commitTransaction(client)
 
     await recordDailyLoginActivity(userId)
 
@@ -382,7 +384,7 @@ export async function rotateRefreshToken(input: {
   } catch (error) {
     if (!(error instanceof RefreshSessionError)) {
       try {
-        await client.query('ROLLBACK')
+        await rollbackTransaction(client)
       } catch {
         // 连接已断开时忽略回滚失败，保留原始错误
       }

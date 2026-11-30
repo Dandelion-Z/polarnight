@@ -18,9 +18,11 @@ import {
 import {
   findUserSession,
   isValidDeviceId,
+  commitTransaction,
   isValidSessionId,
   listSessions,
-  revokeSession
+  revokeSession,
+  rollbackTransaction
 } from '../services/sessionService'
 import { normalizeNickname } from '@polarnight/shared-utils'
 import { isValidPasswordFormat } from '../services/passwordPolicy'
@@ -364,9 +366,9 @@ export async function revokeSessionHandler(request: Request, response: Response)
     try {
       await client.query('BEGIN')
       await revokeSession(targetSessionId, 'admin', client)
-      await client.query('COMMIT')
+      await commitTransaction(client)
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {})
+      await rollbackTransaction(client).catch(() => {})
       throw error
     } finally {
       client.release()

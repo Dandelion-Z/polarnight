@@ -20,6 +20,7 @@
     "typecheck": "npm run build:packages && npm run typecheck -w polarnight && npm run typecheck -w polarnight-server",
     "typecheck:packages": "npm run typecheck -w @polarnight/shared-types && npm run typecheck -w @polarnight/shared-utils && npm run typecheck -w @polarnight/api-client && npm run typecheck -w @polarnight/socket-client",
     "test:packages": "npm run test -w @polarnight/shared-utils && npm run test -w @polarnight/api-client",
+    "test:mobile": "npm run test -w @polarnight/mobile",
     "lint": "eslint --cache .",
     "format": "prettier --write .",
     "test": "npm run typecheck && npm run typecheck:packages",
@@ -32,7 +33,8 @@
     "typecheck:mobile": "npm run typecheck -w @polarnight/mobile",
     "lint:mobile": "npm run lint -w @polarnight/mobile",
     "export:mobile:ios": "npm run export:ios -w @polarnight/mobile",
-    "export:mobile:android": "npm run export:android -w @polarnight/mobile"
+    "export:mobile:android": "npm run export:android -w @polarnight/mobile",
+    "test:e2e-mobile": "node .qa/mobile-e2e.mjs"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.1",

@@ -7,13 +7,15 @@ import { issueRefreshToken } from './tokenService'
 import {
   PERSISTENT_SESSION_TTL_SECONDS,
   TEMPORARY_SESSION_TTL_SECONDS,
+  commitTransaction,
   createSession,
   evictSessionIfNeeded,
   expireStaleSessions,
   findActiveSessionByDevice,
   isValidSessionId,
   revokeSession,
-  revokeSessions
+  revokeSessions,
+  rollbackTransaction
 } from './sessionService'
 
 export { JwtConfigError, getJwtSecret }
@@ -189,7 +191,7 @@ export async function loginUser(input: LoginInput): Promise<LoginResult> {
       isPersistent
     })
 
-    await client.query('COMMIT')
+    await commitTransaction(client)
 
     // 每日活跃积分：密码认证通过后按 UTC 自然日累加，同日重复登录不重复加分
     await recordDailyLoginActivity(userId)
@@ -206,7 +208,7 @@ export async function loginUser(input: LoginInput): Promise<LoginResult> {
     }
   } catch (error) {
     try {
-      await client.query('ROLLBACK')
+      await rollbackTransaction(client)
     } catch {
       // 连接已断开时忽略回滚失败，保留原始错误
     }
@@ -283,11 +285,11 @@ export async function changePassword(
       client
     )
 
-    await client.query('COMMIT')
+    await commitTransaction(client)
 
     return revoked
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {})
+    await rollbackTransaction(client).catch(() => {})
     throw error
   } finally {
     client.release()
@@ -301,10 +303,10 @@ export async function logoutSession(sessionId: string): Promise<boolean> {
   try {
     await client.query('BEGIN')
     const revoked = await revokeSession(sessionId, 'logout', client)
-    await client.query('COMMIT')
+    await commitTransaction(client)
     return revoked
   } catch (error) {
-    await client.query('ROLLBACK').catch(() => {})
+    await rollbackTransaction(client).catch(() => {})
     throw error
   } finally {
     client.release()

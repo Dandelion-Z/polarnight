@@ -22,16 +22,39 @@ export type AuthTokens = {
 }
 
 /**
+ * 一次尚未确认结果的 Refresh 操作。
+ *
+ * 必须在发出刷新请求之前写入存储：客户端可能在收到响应前被系统杀掉，
+ * 重启后只有依赖这条记录才能用同一个 `refreshRequestId` 重试
+ * （服务端幂等缓存有效期 5 分钟）。
+ */
+export type PendingRefresh = {
+  /** 本次刷新使用的旧 Refresh Token；用于避免把 requestId 配到别的 Token 上 */
+  refreshToken: string
+  /** 服务端幂等键（UUID），重试必须复用 */
+  refreshRequestId: string
+  /** 本次刷新第一次发出的时间（Unix 毫秒时间戳），用于判断是否还在幂等窗口内 */
+  startedAt: number
+}
+
+/**
  * 平台无关的 Token 存储接口。
  *
  * 允许同步实现（内存 / sessionStorage）或异步实现（SecureStore / safeStorage）。
  * 任何方法都可能被并发调用，实现方需要自行保证幂等。
+ *
+ * `getPendingRefresh` / `savePendingRefresh` / `clearPendingRefresh` 是可选的：
+ * 不实现时，"应用重启后继续用同一 requestId 重试" 的能力退化为仅进程内有效，
+ * 其余行为不变。
  */
 export interface TokenStorage {
   getAccessToken(): string | null | Promise<string | null>
   getRefreshToken(): string | null | Promise<string | null>
   saveTokens(tokens: AuthTokens): void | Promise<void>
   clearTokens(): void | Promise<void>
+  getPendingRefresh?(): PendingRefresh | null | Promise<PendingRefresh | null>
+  savePendingRefresh?(pending: PendingRefresh): void | Promise<void>
+  clearPendingRefresh?(): void | Promise<void>
 }
 
 /** 各接口方法通用的可选参数 */
@@ -64,8 +87,16 @@ export type CreateApiClientOptions = {
   /**
    * 刷新失败、认证状态被清理时回调。
    * 应用层可在这里跳转登录页或清理内存中的会话，api-client 不关心 UI。
+   * 只有终止性认证失效（见 isTerminalRefreshError）才会触发。
    */
   onAuthCleared?: (error: ApiError) => void
+  /**
+   * 复用同一个 refreshRequestId 的最大时间窗口（毫秒）。
+   * 服务端幂等缓存有效期 5 分钟，默认取 4 分钟留出安全边界。
+   */
+  refreshIdempotencyWindowMs?: number
+  /** 时钟注入（测试用），默认 Date.now */
+  now?: () => number
 }
 
 /** 把一次登录 / 刷新返回的数据换算成可持久化的凭证 */
@@ -91,4 +122,8 @@ export type SessionManager = {
   /** 保存一次登录 / 刷新得到的凭证（按 expiresIn 换算过期时间） */
   saveTokens(result: LoginResult): Promise<void>
   clearTokens(): Promise<void>
+  /** 读取尚未确认结果的刷新记录（存储未实现时返回 null） */
+  getPendingRefresh(): Promise<PendingRefresh | null>
+  savePendingRefresh(pending: PendingRefresh): Promise<void>
+  clearPendingRefresh(): Promise<void>
 }

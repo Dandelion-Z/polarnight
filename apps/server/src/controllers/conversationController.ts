@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express'
+import { emitToUserExceptSession } from '../socket/realtime'
 import {
   ConversationMessageNotFoundError,
   ConversationNotFoundError,
@@ -225,6 +226,15 @@ export async function updateConversationHandler(
 
   try {
     const conversation = await updateConversation(currentUserId, peerId, changes, version)
+
+    // 事务已提交：把服务端权威结果同步给同账号的其他在线设备（排除发起会话本身）
+    emitToUserExceptSession(
+      currentUserId,
+      'conversation:updated',
+      { conversation },
+      request.sessionId ?? null
+    )
+
     response.json({ success: true, conversation })
   } catch (error) {
     if (error instanceof ConversationSelfMuteError) {
@@ -288,6 +298,15 @@ export async function markConversationReadHandler(
 
   try {
     const state = await markConversationRead(currentUserId, peerId, lastReadMessageId)
+
+    // 已读位置已在事务中单调推进；提交后再同步给其他设备，避免回滚时误同步
+    emitToUserExceptSession(
+      currentUserId,
+      'conversation:read',
+      { peerId, ...state },
+      request.sessionId ?? null
+    )
+
     response.json({ success: true, data: state })
   } catch (error) {
     if (

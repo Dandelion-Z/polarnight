@@ -17,6 +17,8 @@ export function Screen({ children, scrollable = true }: ScreenProps): React.JSX.
         <ScrollView
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
         >
           {children}
         </ScrollView>
